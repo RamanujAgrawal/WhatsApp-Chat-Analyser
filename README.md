@@ -1,7 +1,8 @@
 # Cold Start: Understanding a Person's Life from WhatsApp
 
+> **Live Web App:** [https://whats-app-chat-analyser-eta.vercel.app/](https://whats-app-chat-analyser-eta.vercel.app/)  
 > **Xpert Winter Internship 2026: The Cold Start Challenge**  
-> An autonomous, zero-dependency Python system that parses raw WhatsApp chat exports to build a structured, high-precision understanding of a user's personal and professional life.
+> An autonomous, zero-dependency Python analysis engine paired with a FastAPI backend and React + Tailwind CSS web app that parses raw WhatsApp `.txt`/`.zip` exports into a structured, actionable understanding of a user's personal and professional life.
 
 ---
 
@@ -57,16 +58,31 @@ python check.py example out.json
 ## 📁 Repository Structure
 
 ```
-project 1/
+WhatsApp-Chat-Analyser/
+├── api/
+│   ├── main.py                 # FastAPI backend (/health, /api/preview-senders, /api/analyze, /api/status, /api/demo)
+│   └── requirements.txt        # Backend-only dependencies (fastapi, uvicorn, python-multipart, pydantic)
+├── client/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── UploadView.jsx      # Drag-and-drop .txt/.zip uploader, sender picker, export guide, demo button
+│   │   │   ├── ProcessingView.jsx  # 5-stage live progress stepper polling /api/status/{job_id}
+│   │   │   └── ReportView.jsx      # Interactive KPIs, tabs, search/filters, message evidence accordions
+│   │   ├── utils/exports.js        # Client-side PDF (jsPDF), CSV, and Raw JSON exports
+│   │   ├── api.js                  # Backend API client configured via VITE_API_URL
+│   │   └── App.jsx                 # Application shell & view routing
+│   ├── vercel.json                 # Vercel SPA rewrite rules
+│   └── package.json
 ├── src/
 │   ├── __init__.py
-│   ├── data_loader.py          # Streams JSONL, builds indices & participant graphs
-│   ├── llm_client.py           # Multi-key pool, exponential backoff, standard library HTTP
-│   ├── people_classifier.py    # 100% precision relationship classifier with Indian cultural grounding
-│   ├── org_detector.py         # Discovers companies, workspaces, residences; binds chats (100% match)
+│   ├── txt_to_jsonl.py         # Android/iOS .txt & .zip WhatsApp export parser -> JSONL + seed.json
+│   ├── data_loader.py          # Streams JSONL, noise pre-filter, builds indices & participant graphs
+│   ├── llm_client.py           # Per-key token-bucket pool, reasoning_effort="none", 429 failover
+│   ├── people_classifier.py    # Relationship circle classifier with cultural grounding
+│   ├── org_detector.py         # Discovers companies, workspaces, residences; binds chats
 │   ├── people_links.py         # Maps 'runs', 'supports', and childcare 'looks_after' responsibilities
 │   ├── goal_extractor.py       # Detects life-area goals with grounded message evidence arrays
-│   └── loop_detector.py        # Dense micro-chunking, relative due dates, thread resolution & triage
+│   └── loop_detector.py        # Batched chunking, relative due dates, thread resolution & triage
 ├── example/                    # Starter kit test dataset (Meera)
 │   ├── chats.jsonl
 │   ├── messages.jsonl
@@ -74,16 +90,14 @@ project 1/
 │   └── answers/
 │       └── answers.json
 ├── ai-logs/                    # Pair programming transcripts & scaling benchmarks
-│   ├── README.md
-│   └── antigravity_pair_programming.md
-├── solution.py                 # Main entry point pipeline
-├── run.sh                      # Evaluation runner script: ./run.sh <input_dir> <output.json>
-├── run.ps1                     # PowerShell runner script for Windows
+├── solution.py                 # Main CLI pipeline entry point
+├── test_txt_parser.py          # Unit tests for Android/iOS .txt/.zip parsing
+├── render.yaml                 # Render Free Tier deployment blueprint
+├── run.sh / run.ps1            # Evaluation runner scripts
 ├── check.py                    # Official rubric scoring and schema validation script
-├── schema.json                 # JSON schema definition
-├── WRITEUP.md                  # Comprehensive challenge writeup (priorities, cost, failure modes)
+├── schema.json                 # Output JSON schema definition
+├── WRITEUP.md                  # Challenge writeup (priorities, cost, failure modes)
 ├── .env.example                # Example environment configuration
-├── .gitignore                  # Strict rules excluding private data and secrets
 └── README.md
 ```
 
@@ -177,6 +191,33 @@ Total from the data                  60.0 / 74  (81.1%)
 
 ## 🌐 Web App & Deployment
 
+**Live Demo:** [https://whats-app-chat-analyser-eta.vercel.app/](https://whats-app-chat-analyser-eta.vercel.app/)
+
+### How the Web App Works
+1. **Upload & Parse (`src/txt_to_jsonl.py`):**
+   - Users drag-and-drop a raw WhatsApp `.txt` or `.zip` export (exported *Without Media* from Android or iOS), or click **Try Sample Report** to explore immediately via `GET /api/demo`.
+   - `POST /api/preview-senders` extracts participant names and message counts without invoking the LLM so the user can select their own name (`ME`).
+   - `POST /api/analyze` enforces `MAX_MESSAGES` (default `5000`), converts the export to `chats.jsonl`, `messages.jsonl`, and `seed.json` inside a temporary `/tmp/<job_id>/` directory, and runs `solution.py` in the background.
+2. **Noise Pre-Filtering & Latency Optimization:**
+   - Before any LLM call, `is_noise_message()` drops empty lines, `<Media omitted>`, deleted-message notices, emoji-only messages, and bare acknowledgements (`ok`, `haan`, `hmm`, etc.).
+   - Small chats are packed into batched chunks and processed concurrently (`ThreadPoolExecutor(max_workers=4)`) across all configured API keys with `temperature=0` and `reasoning_effort="none"` to eliminate hidden reasoning tokens.
+3. **Privacy & Auto-Cleanup:**
+   - Temporary files in `/tmp/<job_id>/` are deleted automatically immediately upon job completion (or after a 15-minute TTL).
+4. **Interactive Report & Client-Side Exports:**
+   - **Dashboard:** Sticky KPI strip (`Messages`, `Chats`, `People`, `Organisations`, `Goals`, `Open Loops`), search/status filters (`All`, `Open`, `Done`, `Dropped`), and 4 tabbed views (**Action Items**, **People & Circles**, **Organisations & Chats**, **Goals**) displaying real contact names, chat names, and expandable quoted WhatsApp message evidence.
+   - **PDF Report:** Client-side executive summary generated with `jsPDF` + `jspdf-autotable` (KPIs → Open Loops → People & Circles → Organisations → Goals).
+   - **CSV Exports:** Downloads `open_loops.csv` and `people.csv` ready for Excel or Power BI.
+   - **Raw JSON:** Available under the **•••** menu (strips internal UI display maps to preserve `schema.json` compliance).
+
+### FastAPI Endpoints (`api/main.py`)
+| Method & Path | Description |
+|---|---|
+| `GET /health` | Health check (`{"status": "ok"}`) |
+| `POST /api/preview-senders` | Returns detected sender names, file count, and total messages without calling the LLM |
+| `POST /api/analyze` | Converts `.txt`/`.zip` upload to JSONL, starts pipeline in background, returns `{"job_id": "..."}` |
+| `GET /api/status/{job_id}` | Polls current stage (`parsing`, `people`, `orgs`, `goals`, `loops`, `done`, `error`), progress %, and final report |
+| `GET /api/demo` | Returns the pre-computed sample report from `example/` |
+
 ### Local Development
 1. **Start the FastAPI Backend:**
    ```bash
@@ -190,18 +231,19 @@ Total from the data                  60.0 / 74  (81.1%)
    npm install
    npm run dev
    ```
-
-### Output & Exports
-- **Interactive Report:** Filterable KPIs and tabbed views for Action Items / Open Loops (with status badges, due dates, suggested actions, and message evidence), People & Circles, Organisations & Chats, and Goals.
-- **PDF Report:** Client-side formatted summary (`jsPDF` + `jspdf-autotable`) with KPIs, Open Loops, People, Organisations, and Goals.
-- **CSV Exports:** Downloads `open_loops.csv` and `people.csv` for Excel or Power BI.
-- **Raw JSON:** Available under the report's **More options** menu.
+3. **Run Parser Tests:**
+   ```bash
+   python test_txt_parser.py
+   ```
 
 ### Deploy to Render (Backend) & Vercel (Frontend)
-1. **Backend on Render (Free Tier):**
-   - Connect this repository on Render using [`render.yaml`](render.yaml) (Python 3.11+, `healthCheckPath: /health`).
-   - Set `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `MAX_MESSAGES` (default `5000`), and `CORS_ORIGINS` (your Vercel URL).
+1. **Backend on Render (Free Tier — 512 MB RAM):**
+   - Create a Web Service from this repository (leave **Root Directory** blank; [`render.yaml`](render.yaml) is included).
+   - **Build Command:** `pip install -r api/requirements.txt`
+   - **Start Command:** `uvicorn api.main:app --host 0.0.0.0 --port $PORT`
+   - **Health Check Path:** `/health`
+   - **Environment Variables:** `PYTHON_VERSION=3.11.11`, `LLM_API_KEY`, `LLM_STAGE5_KEYS` *(optional)*, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=qwen/qwen3.8-27b`, `MAX_MESSAGES=5000`, `CORS_ORIGINS=https://whats-app-chat-analyser-eta.vercel.app`.
 2. **Frontend on Vercel:**
    - Import the repository with **Root Directory** set to `client` (uses [`client/vercel.json`](client/vercel.json) for SPA rewrites).
-   - Set `VITE_API_URL` to your Render backend URL (e.g. `https://whatsapp-chat-analyser-api.onrender.com`) and deploy.
+   - Set `VITE_API_URL` to your Render backend URL (no trailing slash) and deploy.
 
