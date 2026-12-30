@@ -6,7 +6,7 @@ import ProcessingView from './components/ProcessingView';
 import ReportView from './components/ReportView';
 
 export default function App() {
-  const [view, setView] = useState('upload'); // 'upload' | 'processing' | 'report'
+  const [view, setView] = useState('upload');
   const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -110,24 +110,32 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      <header className="bg-white border-b border-slate-200">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+      <header className="bg-white border-b border-[#E2E8F0]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
           <button
             type="button"
             onClick={handleReset}
             className="flex items-center gap-2.5 text-left"
           >
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-              <MessageSquareText className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-[#059669] text-white flex items-center justify-center">
+              <MessageSquareText className="w-4 h-4" />
             </div>
-            <div>
-              <span className="font-bold text-slate-900 tracking-tight block leading-none">
-                WhatsApp Chat Analyser
-              </span>
-              <span className="text-xs text-slate-500">Personal &amp; Work Insights</span>
-            </div>
+            <span className="font-semibold text-[#0F172A] tracking-tight">
+              WhatsApp Chat Analyser
+            </span>
           </button>
+
+          {view === 'upload' && (
+            <nav className="flex items-center gap-5 text-sm text-slate-600">
+              <a href="#how-it-works" className="hover:text-[#0F172A] transition-colors">
+                How it works
+              </a>
+              <a href="#privacy" className="hover:text-[#0F172A] transition-colors">
+                Privacy
+              </a>
+            </nav>
+          )}
         </div>
       </header>
 
