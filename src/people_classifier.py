@@ -208,10 +208,11 @@ def classify_people(chats, messages, indices, seed):
         
         person_contexts[pid] = "\n".join(ctx_lines)
     
-    # 4. Batch classification via LLM — batch 24 people per call to minimize latency & tokens
-    batch_size = 24
+    # 4. Batch classification via LLM — batch 30 people per call to minimize latency & tokens
+    batch_size = 30
     batches = [unclassified[i:i + batch_size] for i in range(0, len(unclassified), batch_size)]
-    num_workers = 1
+    all_keys = list(dict.fromkeys(_get_api_keys("default") + _get_api_keys("stage5")))
+    num_workers = max(1, min(len(all_keys), len(batches), 4))
     me_name = indices.get("me_name", "User")
 
     seed_context = ""
@@ -235,7 +236,7 @@ Valid circles: {VALID_CIRCLES}"""
                 [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                 model="qwen/qwen3.8-27b",
                 temperature=0,
-                max_tokens=600,
+                max_tokens=500,
             )
             response = response.strip()
             if response.startswith("```"):

@@ -172,3 +172,36 @@ Total from the data                  60.0 / 74  (81.1%)
 - **Model:** `qwen/qwen3.8-27b` (via Groq OpenAI-compatible endpoint).
 - **Inference Cost:** **$0.0053 per 1,000 messages** (~2.4 cents for the entire 4,502-message dataset).
 - **Zero External Dependencies:** Built 100% with Python 3.9+ standard library modules for guaranteed portability on any clean Linux or Windows environment.
+
+---
+
+## 🌐 Web App & Deployment
+
+### Local Development
+1. **Start the FastAPI Backend:**
+   ```bash
+   pip install -r api/requirements.txt
+   uvicorn api.main:app --reload --port 8000
+   ```
+2. **Start the React Frontend:**
+   ```bash
+   cd client
+   cp .env.example .env   # sets VITE_API_URL=http://localhost:8000
+   npm install
+   npm run dev
+   ```
+
+### Output & Exports
+- **Interactive Report:** Filterable KPIs and tabbed views for Action Items / Open Loops (with status badges, due dates, suggested actions, and message evidence), People & Circles, Organisations & Chats, and Goals.
+- **PDF Report:** Client-side formatted summary (`jsPDF` + `jspdf-autotable`) with KPIs, Open Loops, People, Organisations, and Goals.
+- **CSV Exports:** Downloads `open_loops.csv` and `people.csv` for Excel or Power BI.
+- **Raw JSON:** Available under the report's **More options** menu.
+
+### Deploy to Render (Backend) & Vercel (Frontend)
+1. **Backend on Render (Free Tier):**
+   - Connect this repository on Render using [`render.yaml`](render.yaml) (Python 3.11+, `healthCheckPath: /health`).
+   - Set `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `MAX_MESSAGES` (default `5000`), and `CORS_ORIGINS` (your Vercel URL).
+2. **Frontend on Vercel:**
+   - Import the repository with **Root Directory** set to `client` (uses [`client/vercel.json`](client/vercel.json) for SPA rewrites).
+   - Set `VITE_API_URL` to your Render backend URL (e.g. `https://whatsapp-chat-analyser-api.onrender.com`) and deploy.
+

@@ -255,14 +255,34 @@ KeyPool = OrganizationTokenBucket
 
 
 class DualOrgDispatcher:
-    """Manages cooperative minimum delay scheduling across Org A and Org B."""
+    """Manages cooperative minimum-delay scheduling across all configured API key buckets."""
 
-    def __init__(self, max_tpm: float = 7200.0, refill_per_sec: float = 120.0):
+    def __init__(self, max_tpm: float = 7600.0, refill_per_sec: float = 126.0):
         _load_env_if_needed()
-        keys_a = _get_api_keys("default")
-        keys_b = _get_api_keys("stage5")
-        self.org_a = OrganizationTokenBucket("Org A", keys_a, max_tpm=max_tpm, refill_per_sec=refill_per_sec)
-        self.org_b = OrganizationTokenBucket("Org B", keys_b, max_tpm=max_tpm, refill_per_sec=refill_per_sec)
+        keys_a = [k for k in _get_api_keys("default") if k]
+        keys_b = [k for k in _get_api_keys("stage5") if k]
+        all_keys = list(dict.fromkeys(keys_a + keys_b))
+
+        self.buckets: list[OrganizationTokenBucket] = []
+        self.a_buckets: list[OrganizationTokenBucket] = []
+        self.b_buckets: list[OrganizationTokenBucket] = []
+
+        for idx, k in enumerate(all_keys, start=1):
+            bucket = OrganizationTokenBucket(
+                f"Key {idx}",
+                [k],
+                max_tpm=max_tpm,
+                refill_per_sec=refill_per_sec,
+            )
+            self.buckets.append(bucket)
+            if k in keys_a:
+                self.a_buckets.append(bucket)
+            if k in keys_b:
+                self.b_buckets.append(bucket)
+
+        # Backward-compatible references
+        self.org_a = self.a_buckets[0] if self.a_buckets else OrganizationTokenBucket("Org A", [], max_tpm=max_tpm, refill_per_sec=refill_per_sec)
+        self.org_b = self.b_buckets[0] if self.b_buckets else self.org_a
         self.lock = threading.Lock()
 
     def acquire(
@@ -270,69 +290,34 @@ class DualOrgDispatcher:
         estimated_tokens: float,
         preferred_org: str | None = None,
     ) -> tuple[OrganizationTokenBucket, str, float]:
-        """Evaluate token availability across Org A and Org B and schedule request.
-
-        Algorithm:
-        1. Evaluate token availability across Org A and Org B (considering preferred_org if specified).
-        2. If one org has immediate capacity for estimated_tokens, dispatch immediately (wait = 0).
-        3. If neither has capacity, pick the org with the shortest wait time until sufficient refill.
-        4. Sleep proactively before sending if wait > 0.
-        5. Round-robin through keys in the selected org.
-
-        Returns:
-            (selected_bucket, selected_key, wait_seconds)
-        """
+        """Evaluate token availability across all key buckets and schedule with minimum delay."""
         with self.lock:
             now = time.time()
+            pool = self.buckets
+            if not pool:
+                return self.org_a, "", 0.0
 
-            # Normalize preferred org target
-            target_org = None
+            # Prefer buckets in requested pool if they have immediate capacity
+            preferred_pool = pool
             if preferred_org:
                 p = preferred_org.lower().strip()
-                if "b" in p or "stage5" in p:
-                    target_org = self.org_b
-                elif "a" in p or "default" in p:
-                    target_org = self.org_a
+                if ("b" in p or "stage5" in p) and self.b_buckets:
+                    preferred_pool = self.b_buckets
+                elif ("a" in p or "default" in p) and self.a_buckets:
+                    preferred_pool = self.a_buckets
 
-            cap_a = self.org_a.has_immediate_capacity_locked(now, estimated_tokens)
-            cap_b = self.org_b.has_immediate_capacity_locked(now, estimated_tokens)
-
-            chosen_org = None
-
-            # Case 1: Preferred target org has immediate capacity
-            if target_org is self.org_a and cap_a:
-                chosen_org = self.org_a
-            elif target_org is self.org_b and cap_b:
-                chosen_org = self.org_b
-            # Case 2: One of the orgs has immediate capacity
-            elif cap_a and not cap_b:
-                chosen_org = self.org_a
-            elif cap_b and not cap_a:
-                chosen_org = self.org_b
-            elif cap_a and cap_b:
-                # Both have immediate capacity:
-                if target_org is not None:
-                    chosen_org = target_org
-                elif self.org_a.available_tokens >= self.org_b.available_tokens:
-                    chosen_org = self.org_a
-                else:
-                    chosen_org = self.org_b
+            ready_pref = [b for b in preferred_pool if b.has_immediate_capacity_locked(now, estimated_tokens)]
+            if ready_pref:
+                chosen_org = max(ready_pref, key=lambda b: b.available_tokens)
             else:
-                # Case 3: Neither has immediate capacity -> Minimum Delay Scheduling
-                wait_a = self.org_a.wait_time_locked(now, estimated_tokens)
-                wait_b = self.org_b.wait_time_locked(now, estimated_tokens)
-
-                if wait_a < wait_b:
-                    chosen_org = self.org_a
-                elif wait_b < wait_a:
-                    chosen_org = self.org_b
+                ready_any = [b for b in pool if b.has_immediate_capacity_locked(now, estimated_tokens)]
+                if ready_any:
+                    chosen_org = max(ready_any, key=lambda b: b.available_tokens)
                 else:
-                    # Tie break: prefer target if specified, otherwise Org A
-                    chosen_org = target_org if target_org is not None else self.org_a
+                    chosen_org = min(pool, key=lambda b: b.wait_time_locked(now, estimated_tokens))
 
             wait_sec = chosen_org.wait_time_locked(now, estimated_tokens)
             key = chosen_org.reserve_locked(now, estimated_tokens)
-
             return chosen_org, key, wait_sec
 
 
@@ -394,6 +379,9 @@ def chat(
         "temperature": temperature,
         "max_tokens": effective_max_tokens,
     }
+    reasoning_effort = kwargs.get("reasoning_effort", os.environ.get("LLM_REASONING_EFFORT", "none"))
+    if reasoning_effort and ("qwen" in chosen_model.lower() or "gpt-oss" in chosen_model.lower() or "o1" in chosen_model.lower() or "o3" in chosen_model.lower()):
+        body["reasoning_effort"] = reasoning_effort
     if response_format:
         body["response_format"] = response_format
 
@@ -460,14 +448,16 @@ def chat(
                 chosen_org.set_cooldown(wait)
                 print(
                     f"  Rate-limited (429) on {chosen_org.name} ({chosen_model}). "
-                    f"Dynamically waiting {wait:.2f}s before retry...",
+                    f"Cooldown {wait:.2f}s; switching to next available key...",
                     file=sys.stderr,
                 )
-                time.sleep(wait)
                 if attempt == max_retries - 1:
                     raise
                 continue
             elif attempt < max_retries - 1:
+                if e.code == 400 and "reasoning_effort" in body:
+                    body.pop("reasoning_effort", None)
+                    continue
                 wait = min(2 ** attempt, 8.0)
                 print(f"  LLM call HTTP {e.code} (attempt {attempt+1}/{max_retries}): {e}. Retrying in {wait:.1f}s...", file=sys.stderr)
                 time.sleep(wait)

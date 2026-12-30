@@ -4,8 +4,36 @@ Loads raw WhatsApp exports (chats.jsonl, messages.jsonl, seed.json) and builds
 in-memory lookup structures for fast relational traversals across the pipeline.
 """
 import json
+import re
 from pathlib import Path
 from collections import defaultdict
+
+
+NOISE_EXACT = {
+    "<media omitted>", "media omitted", "image omitted", "video omitted",
+    "audio omitted", "sticker omitted", "gif omitted", "document omitted",
+    "[photo]", "[video]", "[document]",
+    "this message was deleted", "you deleted this message",
+    "ok", "okay", "k", "kk", "haan", "han", "hmm", "hmmm", "hm",
+    "yes", "no", "yeah", "yep", "yup", "sure", "done", "cool",
+    "great", "nice", "fine", "thanks", "thank you", "thx", "ty",
+    "tc", "gm", "gn", "haha", "hahaha", "lol", "achha", "accha",
+    "theek", "thik", "noted", "alright",
+}
+
+
+def is_noise_message(body: str) -> bool:
+    """Return True if a message body is pure noise (empty, omitted media, deleted, emoji-only, or bare acknowledgement)."""
+    cleaned = (body or "").strip().strip("\u200e\u200f\ufeff")
+    if not cleaned:
+        return True
+    low = cleaned.lower().rstrip(".!")
+    if low in NOISE_EXACT:
+        return True
+    # Drop single emojis / emoji-only or punctuation-only messages (no alphanumeric characters)
+    if not re.search(r"[a-zA-Z0-9\u0900-\u097F]", cleaned):
+        return True
+    return False
 
 
 def read_jsonl(path):
@@ -123,7 +151,7 @@ def format_chat_summary(chat, msgs, max_msgs=50):
     for m in msgs[:max_msgs]:
         sender = m.get("sender_name", m.get("sender_id", ""))
         body = (m.get("body") or "").strip()
-        if not body or body == "[photo]":
+        if is_noise_message(body):
             continue
         kind_tag = f"[{m['kind']}] " if m.get("kind") and m["kind"] != "text" else ""
         lines.append(f"[{m['id']}] {sender}: {kind_tag}{body}")
@@ -137,7 +165,7 @@ def format_messages_window(msgs, person_names=None):
         sid = m.get("sender_id", "")
         sender = m.get("sender_name") or (person_names or {}).get(sid, sid)
         body = (m.get("body") or "").strip()
-        if not body:
+        if is_noise_message(body):
             continue
         lines.append(f"[{m['id']}] {sender}: {body}")
     return "\n".join(lines)

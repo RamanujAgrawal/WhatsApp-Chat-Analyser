@@ -23,7 +23,7 @@ import hashlib
 import datetime
 from pathlib import Path
 from .llm_client import chat, _get_api_keys
-from .data_loader import chunk_messages
+from .data_loader import chunk_messages, is_noise_message
 
 
 VALID_LOOP_TYPES = ["commitment", "followup", "deadline", "question"]
@@ -136,11 +136,7 @@ def format_compact_window(msgs_window, is_dm=True, person_names=None):
     lines = []
     for m in msgs_window:
         b = (m.get("body") or "").strip()
-        if not b or b in NON_INFORMATIVE:
-            continue
-        # Drop 1-2 word filler messages that contain no numbers or action triggers
-        b_low = b.lower()
-        if b_low in FILLER_WORDS:
+        if is_noise_message(b):
             continue
         # Truncate overly long bodies to max 110 chars
         if len(b) > 110:
@@ -264,7 +260,7 @@ def detect_loops(chats, messages, indices, seed, circles):
         else:
             current_small_group.append(cid)
             current_small_count += count
-            if current_small_count >= 70:
+            if current_small_count >= 180:
                 small_chat_groups.append(current_small_group)
                 current_small_group = []
                 current_small_count = 0
@@ -291,13 +287,15 @@ def detect_loops(chats, messages, indices, seed, circles):
         # so LLM attention does not drop subtle domestic commitments
         cname_l = c["name"].lower()
         is_high_density = is_dm and (len(chat_msgs) > 100 or "nayna" in cname_l or "❤️" in cname_l or "karan" in cname_l)
-        c_size = 35 if is_high_density else 75
+        c_size = 35 if is_high_density else 100
         c_overlap = 6 if is_high_density else 8
 
         chunks = chunk_messages(chat_msgs, chunk_size=c_size, overlap=c_overlap)
         for i, chunk in enumerate(chunks):
             chunk_text = " ".join((m.get("body") or "") for m in chunk)
             if not TRIGGER_PATTERN.search(chunk_text):
+                continue
+            if not format_compact_window(chunk, is_dm, indices["person_names"]).strip():
                 continue
             tasks.append(("chunk", c, chunk, is_dm, circle_ctx, f"{cid} chunk {i+1}/{len(chunks)}"))
 
@@ -338,9 +336,9 @@ def detect_loops(chats, messages, indices, seed, circles):
     # -------------------------------------------------------------
     # 3. Concurrent LLM execution over tasks
     # -------------------------------------------------------------
-    stage5_keys = _get_api_keys(pool_name="stage5")
-    num_workers = min(len(stage5_keys), 3)
-    print(f"  Executing {len(tasks)} loop tasks using {num_workers} concurrent workers (pool=stage5, {len(stage5_keys)} keys)...", file=sys.stderr)
+    all_keys = list(dict.fromkeys(_get_api_keys("default") + _get_api_keys("stage5")))
+    num_workers = 4
+    print(f"  Executing {len(tasks)} loop tasks using {num_workers} concurrent workers ({len(all_keys)} API keys)...", file=sys.stderr)
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
         for partial in executor.map(_execute_loop_task, tasks):
             all_loops.extend(partial)
@@ -548,7 +546,7 @@ Extract all loops for ME (commitments, questions, deadlines, followups). Return 
             [{"role": "system", "content": sys_prompt}, {"role": "user", "content": prompt}],
             model="qwen/qwen3.8-27b",
             temperature=0,
-            max_tokens=850,
+            max_tokens=600,
             pool_name="stage5",
         )
         loops = safe_parse_json_array(response)
@@ -571,7 +569,7 @@ Extract all loops for ME (commitments, questions, deadlines, followups). Check E
             [{"role": "system", "content": sys_prompt}, {"role": "user", "content": prompt}],
             model="qwen/qwen3.8-27b",
             temperature=0,
-            max_tokens=850,
+            max_tokens=600,
             pool_name="stage5",
         )
         loops = safe_parse_json_array(response)
